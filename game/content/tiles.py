@@ -61,43 +61,43 @@ class _FixedCash(TileKind):
 
 
 class CashNormal(_FixedCash):
-    """일반 캐시: +100"""
+    """일반 캐시: +1"""
 
     id = "wdc:cash_normal"
-    amount = 100
+    amount = 1
 
 
 class CashBonus(_FixedCash):
-    """보너스 캐시: +300"""
+    """보너스 캐시: +3"""
 
     id = "wdc:cash_bonus"
-    amount = 300
+    amount = 3
 
 
 class CashJackpot(_FixedCash):
-    """대박 캐시: +500"""
+    """대박 캐시: +5"""
 
     id = "wdc:cash_jackpot"
-    amount = 500
+    amount = 5
 
 
 class CashBlessing(_FixedCash):
-    """신의 축복: +300. 신의 주사위를 가지고 있으면 신이 기뻐해서 +500"""
+    """신의 축복: +3. 신의 주사위를 가지고 있으면 신이 기뻐해서 +5"""
 
     id = "wdc:cash_blessing"
-    amount = 300
+    amount = 3
 
     def on_land(self, g: Game, player: Player) -> None:
-        g.add_coins(player, 500 if is_god_die(player.die.id) else self.amount)
+        g.add_coins(player, 5 if is_god_die(player.die.id) else self.amount)
 
 
 class CashLucky(TileKind):
-    """행운의 캐시: 100~500 중 무작위 (100 단위)"""
+    """행운의 캐시: 1~5 중 무작위"""
 
     id = "wdc:cash_lucky"
 
     def on_land(self, g: Game, player: Player) -> None:
-        g.add_coins(player, _roll(g, 5) * 100)
+        g.add_coins(player, _roll(g, 5))
 
 
 class CashTreasure(TileKind):

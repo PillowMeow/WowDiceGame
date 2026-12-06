@@ -60,8 +60,8 @@ def lucky_d6() -> Die:  # 개쩌는 주사위
 
 
 def god_aurel() -> Die:
-    """빛의 신 아우렐 // 광휘: 지나치는 캐시 칸마다 +100"""
-    return Die(id="god_aurel", sides=_plain(1, 2, 3, 4, 5, 6), effects=[Radiance(bonus=100)])
+    """빛의 신 아우렐 // 광휘: 지나치는 캐시 칸마다 +1"""
+    return Die(id="god_aurel", sides=_plain(1, 2, 3, 4, 5, 6), effects=[Radiance(bonus=1)])
 
 
 def god_selenea() -> Die:
@@ -74,11 +74,11 @@ def god_selenea() -> Die:
 
 
 def god_erdion() -> Die:
-    """생명의 신 에르디온 // 재생: 턴 시작 시 캐시 300 미만이면 +200"""
+    """생명의 신 에르디온 // 재생: 턴 시작 시 캐시 3 미만이면 +2"""
     return Die(
         id="god_erdion",
         sides=_plain(2, 2, 3, 4, 5, 5),
-        effects=[Regeneration(threshold=300, amount=200)],
+        effects=[Regeneration(threshold=3, amount=2)],
     )
 
 
@@ -140,11 +140,11 @@ def demon_vellos() -> Die:
 
 
 def demon_ragnar() -> Die:
-    """분노의 악마 라그나르 // 격노: 지나치거나 멈춘 칸의 상대 캐시 -200"""
+    """분노의 악마 라그나르 // 격노: 지나치거나 멈춘 칸의 상대 캐시 -2"""
     return Die(
         id="demon_ragnar",
         sides=_plain(2, 3, 4, 5, 6, 7),
-        effects=[Wrath(burn=200)],
+        effects=[Wrath(burn=2)],
     )
 
 

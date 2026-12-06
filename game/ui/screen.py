@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import colorsys
 import math
 import random
-import zlib
-from typing import Any, Protocol
+from typing import Protocol
 
 import pygame as pg
 
 from game.core.actions import Action, Buy, EndTurn, RollDice, UseActive
 from game.core.game import Game, IllegalAction
-from game.core.registry import SHOP, TILE_KINDS
+from game.core.registry import DICE, SHOP, TILE_KINDS
+from game.content.boards import ladders
+from game.content.tiles import LADDER_PREFIX
+from game.core.state import Phase
 
 W, H = 1440, 960
 BG = "#141620"
@@ -23,15 +24,40 @@ GOLD = "#d6b66b"
 PURPLE = "#51446e"
 COLORS = ["#82b9dd", "#cc677e", "#b7a0e2", "#e4c687"]
 
-TEAM_COLORS: dict[str, tuple[int, int, int]] = {"red": (220, 75, 85), "blue": (75, 130, 230)}
-TEAM_NAMES: dict[str, str] = {"red": "빨강팀", "blue": "파랑팀"}
-ZONE_COLOR = "#f5cd5f"
-ZONE_REVERSE = "#b96ef0"
-
-TILE_INFO: dict[str, tuple[str, str]] = {
-    "core:normal": ("일반 타일", "특별한 효과가 없는 기본 칸입니다."),
-    "core:coin": ("황금 타일 · 코인 획득", "이 칸에 멈추면 2 CASH를 획득합니다."),
+TILE_LABELS = {
+    "core:normal": "일반", "core:coin": "코인",
+    "wdc:cash_normal": "캐시", "wdc:cash_lucky": "행운",
+    "wdc:cash_bonus": "보너스", "wdc:cash_jackpot": "대박",
+    "wdc:cash_invest": "투자", "wdc:cash_treasure": "보물",
+    "wdc:cash_blessing": "축복", "wdc:cash_contract": "계약",
+    "wdc:event_fate_dice": "운명", "wdc:event_judgment": "심판",
+    "wdc:event_temptation": "유혹", "wdc:event_crossroads": "갈림길",
+    "wdc:event_time_rift": "균열", "wdc:event_cursed_contract": "저주",
+    "wdc:event_lost_treasure": "보물", "wdc:event_exchange": "교환",
+    "wdc:event_relic": "유물", "wdc:event_mischief": "장난",
+    "wdc:salomon_altar": "제단",
 }
+DIE_NAMES = {
+    "basic_d6": "기본 주사위",
+    "lucky_d6": "행운의 주사위",
+    "god_aurel": "아우렐",
+    "god_selenea": "셀레네아",
+    "god_erdion": "에르디온",
+    "god_kronos": "크로노스",
+    "god_atherion": "아테리온",
+    "god_verdis": "베르디스",
+    "god_lumiel": "루미엘",
+    "demon_malzek": "말제크",
+    "demon_vellos": "벨로스",
+    "demon_ragnar": "라그나르",
+    "demon_serpen": "세르펜",
+    "demon_morgas": "모르가스",
+    "demon_azabel": "아자벨",
+    "demon_necros": "네크로스",
+    "salomon": "살로몬",
+}
+EFFECT_NAMES = {e.id: e.name for make in DICE.values() for die in [make()]
+                for e in die.effects + [e for side in die.sides for e in side.effects]}
 
 
 class Transport(Protocol):
@@ -42,7 +68,7 @@ class Transport(Protocol):
 
 
 def die_name(die_id: str) -> str:
-    return {"basic_d6": "기본 주사위", "lucky_d6": "행운의 주사위"}.get(die_id, die_id)
+    return DIE_NAMES.get(die_id, die_id)
 
 
 def action_label(game: Game, action: Action) -> str:
@@ -54,44 +80,29 @@ def action_label(game: Game, action: Action) -> str:
         return f"{die_name(action.die_id)} 구매 / {SHOP[action.die_id]} CASH"
     if isinstance(action, UseActive):
         effect = game.current_player().die.effects[action.effect_index]
-        target = "" if action.target is None else f" > {action.target}"
+        target = "" if action.target is None else f" > {next((p.nickname for p in game.players if p.pid == action.target), action.target)}"
         return f"{effect.name} 사용{target}"
     return str(action)
 
 
-def _as_rgb(value: Any) -> tuple[int, int, int] | None:
-    try:
-        r, g, b = (int(c) for c in value)
-        return (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
-    except (TypeError, ValueError):
-        return None
-
-
 def _tile_visual(kind: str) -> tuple[tuple[int, int, int], str]:
-    if kind == "core:normal":
-        return (45, 44, 58), ""
-    if kind == "core:coin":
-        return (81, 70, 47), "CASH"
-    tk = TILE_KINDS.get(kind)
-    col = _as_rgb(getattr(tk, "color", None)) if tk is not None else None
-    lbl = getattr(tk, "label", None) if tk is not None else None
-    if col is None:
-        r, g, b = colorsys.hsv_to_rgb((zlib.crc32(kind.encode()) % 360) / 360, 0.35, 0.34)
-        col = (int(r * 255), int(g * 255), int(b * 255))
-    if not isinstance(lbl, str):
-        lbl = kind.split(":")[-1]
-    return col, lbl
+    if kind.startswith(LADDER_PREFIX):
+        return (120, 92, 52), "↑" + kind.removeprefix(LADDER_PREFIX)
+    color = (45, 44, 58)
+    if kind.startswith("wdc:cash_") or kind == "core:coin":
+        color = (103, 83, 42)
+    elif kind.startswith("wdc:event_"):
+        color = (53, 69, 100)
+    elif kind == "wdc:salomon_altar":
+        color = (91, 55, 112)
+    return color, TILE_LABELS[kind]
 
 
 def _tile_tooltip(kind: str) -> tuple[str, str]:
-    if kind in TILE_INFO:
-        return TILE_INFO[kind]
-    tk = TILE_KINDS.get(kind)
-    if tk is not None:
-        name = getattr(tk, "name", None) or getattr(tk, "label", None) or kind
-        desc = getattr(tk, "desc", None) or (tk.__doc__ or "").strip()
-        return str(name), str(desc) if desc else "특수 효과가 발동하는 칸입니다."
-    return kind, "특수 칸입니다."
+    if kind.startswith(LADDER_PREFIX):
+        dest = kind.removeprefix(LADDER_PREFIX)
+        return "사다리", f"{dest}번 칸으로 순간이동하고 도착 칸의 효과도 받습니다."
+    return TILE_LABELS[kind], (TILE_KINDS[kind].__doc__ or "").strip()
 
 
 def _wrap(font: pg.font.Font, text: str, max_w: int) -> list[str]:
@@ -131,12 +142,11 @@ class Screen:
         self.buttons: list[tuple[pg.Rect, Action]] = []
         self.error = ""
         self.offset = 0
+        self.zoom = 1.0
+        self.pan_x = 0
+        self.pan_y = 0
+        self.follow = True
 
-        # 특수 보드 및 연출 상태
-        self.tile_kinds = [t.kind for t in game.board.tiles]
-        self.zone: tuple[int, int, bool] | None = None
-        self.teams: dict[str, str] = {}
-        self.paint: dict[int, str] = {}
         self.salomon_msg = ""
         self.salomon_until = 0
         self.tile_rects: list[pg.Rect] = []
@@ -204,35 +214,36 @@ class Screen:
             elif k == "bought":
                 msg = f"{die_name(str(d['die']))} 구매"
             elif k == "used":
-                msg = f"{d['effect']} 효과 사용"
+                msg = f"{EFFECT_NAMES.get(str(d['effect']), str(d['effect']))} 효과 사용"
             elif k == "win":
                 msg = "승리!"
-            elif k == "tile_changed":
-                idx = int(d.get("tile", -1))
-                if 0 <= idx < len(self.tile_kinds):
-                    self.tile_kinds[idx] = str(d.get("kind", self.tile_kinds[idx]))
-                msg = f"{idx}번 칸 속성 변화"
-            elif k == "zone_set":
-                s, e = int(d.get("start", 0)), int(d.get("end", 0))
-                rev = int(d.get("reverse", 0)) == 1
-                self.zone = (s, e, rev)
-                msg = f"{s}~{e}번 구역 지정" + (" (반전)" if rev else "")
-            elif k == "zone_clear":
-                self.zone = None
-                msg = "특수 구역 해제"
-            elif k == "team":
-                if entry.pid:
-                    self.teams[entry.pid] = str(d.get("team", ""))
-                continue
-            elif k == "paint":
-                idx = int(d.get("tile", -1))
-                team = str(d.get("team", ""))
-                self.paint[idx] = team
-                msg = f"{idx}번 칸 점령 ({TEAM_NAMES.get(team, team)})"
-            elif k == "salomon":
-                self.salomon_msg = str(d.get("desc", "72악마의 지배자, 살로몬이 강림했습니다!"))
-                self.salomon_until = pg.time.get_ticks() + 2600 if self.log_index else 0
-                msg = f"[살로몬] {self.salomon_msg}"
+            elif k == "event":
+                event = str(d["event"])
+                if event == "wdc:ladder":
+                    msg = f"사다리 → {d['dest']}번 칸"
+                else:
+                    msg = TILE_LABELS[event] + " 발동"
+                    if event == "wdc:salomon_altar" and d["appeared"] == 1:
+                        self.salomon_msg = "살로몬과 계약을 맺었습니다!"
+                        self.salomon_until = pg.time.get_ticks() + 2600
+                    elif event == "wdc:salomon_altar":
+                        msg = "제단: 계약 없음"
+                    elif "amount" in d:
+                        msg += f" / {d['amount']} CASH"
+                    elif "steps" in d:
+                        msg += f" / {d['steps']}칸 추가 이동"
+            elif k == "prophecy":
+                msg = f"예언: 다음 눈 {d['face']}"
+            elif k in ("time_rewind", "fate_rewrite", "mimicry"):
+                msg = f"{ {'time_rewind': '시간 역행', 'fate_rewrite': '운명 개변', 'mimicry': '모방'}[k]}: {d['before']} → {d['after']}"
+            elif k == "talent":
+                msg = EFFECT_NAMES.get(str(d["talent"]), str(d["talent"])) + " 발동"
+            elif k == "die_replaced":
+                msg = f"{die_name(str(d['die']))} 장착"
+            elif k == "landed":
+                msg = f"{d['tile']}번 칸 도착"
+            elif k == "turn_end":
+                msg = "턴 종료"
             else:
                 continue
             self.messages.append(f"{name}: {msg}" if name else msg)
@@ -244,134 +255,65 @@ class Screen:
         self.box((38, 134, 982, 526), "#151620", "#81704e", 9)
         self.heading("운명의 길", 66, 158, 24)
 
-        if self.teams:
-            red_cnt = sum(1 for t in self.paint.values() if t == "red")
-            blue_cnt = sum(1 for t in self.paint.values() if t == "blue")
-            self.text(f"빨강팀 {red_cnt}칸  VS  파랑팀 {blue_cnt}칸", 440, 159, 19, GOLD)
-
-        phase = "굴리는 중" if pg.time.get_ticks() < self.roll_until else "대기"
-        self.text(f"TURN {g.turn:02d}  /  {phase}", 795, 159, 20, MUTED)
-
-        cx, cy = 529, 398
-        for radius in (185, 204, 211):
-            pg.draw.circle(self.canvas, "#302b2b", (cx, cy), radius, 2)
-        for angle in (-90, 90):
-            points = [
-                (
-                    cx + int(204 * math.cos(math.radians(angle + k * 120))),
-                    cy + int(204 * math.sin(math.radians(angle + k * 120))),
-                )
-                for k in range(3)
-            ]
-            pg.draw.polygon(self.canvas, "#302b2b", points, 2)
-
+        phase = "굴리기" if g.phase == Phase.ROLL else "행동" if g.phase == Phase.ACTION else "종료"
+        self.text(f"TURN {g.turn:02d} / {phase}", 770, 159, 20, MUTED)
         tiles = g.board.tiles
-        xs = [t.pos[0] for t in tiles]
-        ys = [t.pos[1] for t in tiles]
-        cols, rows = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
-        dx, dy = min(92, 920 // cols), min(136, 390 // rows)
-        tw, th = dx - 6, min(98, dy - 10)
-        centers = [
-            (
-                529 + (2 * (t.pos[0] - min(xs)) - cols + 1) * dx // 2,
-                398 + (2 * (t.pos[1] - min(ys)) - rows + 1) * dy // 2,
-            )
-            for t in tiles
-        ]
-        if len(centers) > 1:
-            pg.draw.lines(self.canvas, "#786544", False, centers, 6)
-
+        xs, ys = [t.pos[0] for t in tiles], [t.pos[1] for t in tiles]
+        cols, rows = max(xs)-min(xs)+1, max(ys)-min(ys)+1
+        # 세로형 보드는 좌표를 그대로 유지하고 확대/스크롤한다.
+        viewport = pg.Rect(54, 195, 950, 410)
+        step = max(30, min(86, viewport.width // cols, viewport.height // rows))
+        step = int(step * self.zoom)
+        full_w, full_h = cols * step, rows * step
+        if self.follow:
+            px, py = tiles[g.current_player().pos].pos
+            self.pan_x = (px-min(xs))*step - viewport.width//2
+            self.pan_y = (py-min(ys))*step - viewport.height//2
+        self.pan_x = min(max(0, self.pan_x), max(0, full_w - viewport.width))
+        self.pan_y = min(max(0, self.pan_y), max(0, full_h - viewport.height))
+        ox = viewport.x + max(0, (viewport.width-full_w)//2) - self.pan_x
+        oy = viewport.y + max(0, (viewport.height-full_h)//2) - self.pan_y
+        centers = [(ox+(t.pos[0]-min(xs))*step+step//2,
+                    oy+(t.pos[1]-min(ys))*step+step//2) for t in tiles]
+        self.canvas.set_clip(viewport)
+        if len(centers)>1:
+            pg.draw.lines(self.canvas, GOLD, False, centers, max(2, step//8))
+        for src, dst in ladders(g.board):
+            ax, ay = centers[src]; bx, by = centers[dst]
+            length = math.hypot(bx-ax, by-ay)
+            nx, ny = -(by-ay)/length*step*.15, (bx-ax)/length*step*.15
+            for sign in (-1, 1):
+                pg.draw.line(self.canvas, GOLD, (ax+sign*nx, ay+sign*ny), (bx+sign*nx, by+sign*ny), 2)
+            count = max(2, int(length/(step*.4)))
+            for j in range(count+1):
+                x, y = ax+(bx-ax)*j/count, ay+(by-ay)*j/count
+                pg.draw.line(self.canvas, GOLD, (x-nx,y-ny), (x+nx,y+ny), 2)
         self.tile_rects = []
-        hovered: int | None = None
-
-        for i, (_tile, (x, y)) in enumerate(zip(tiles, centers)):
-            kind = self.tile_kinds[i]
-            coin = kind == "core:coin"
-            start, end = i == 0, i == g.board.goal
-
-            base_rgb, label = _tile_visual(kind)
-            if start:
-                base_rgb = (53, 73, 84)
-            elif end:
-                base_rgb = (89, 76, 51)
-
-            if i in self.paint and self.paint[i] in TEAM_COLORS:
-                tr, tg, tb = TEAM_COLORS[self.paint[i]]
-                base_rgb = (
-                    (base_rgb[0] + tr) // 2,
-                    (base_rgb[1] + tg) // 2,
-                    (base_rgb[2] + tb) // 2,
-                )
-
-            r = pg.Rect(x - tw // 2, y - th // 2, tw, th)
+        hovered = None
+        for i, (tile, (x,y)) in enumerate(zip(tiles, centers)):
+            color, label = _tile_visual(tile.kind)
+            if i == 0: color, label = (45, 100, 75), "출발"
+            elif i == g.board.goal: color, label = (130, 65, 65), "도착"
+            r = pg.Rect(x-step//2+1, y-step//2+1, step-2, step-2)
             self.tile_rects.append(r)
-            is_hover = r.collidepoint(mouse)
-            if is_hover:
-                hovered = i
-                base_rgb = (
-                    min(255, base_rgb[0] + 24),
-                    min(255, base_rgb[1] + 24),
-                    min(255, base_rgb[2] + 24),
-                )
-
-            edge: str | tuple[int, int, int] = "#bda267" if (coin or end) else "#77717e"
-            border_w = 1
-            if self.zone is not None and self.zone[0] <= i <= self.zone[1]:
-                edge = ZONE_REVERSE if self.zone[2] else ZONE_COLOR
-                border_w = 2
-            if is_hover:
-                edge = "#f3d999"
-                border_w = 2
-
-            self.box(r, base_rgb, edge, 6, border_w)
-            pg.draw.line(self.canvas, edge, (r.x + 7, r.y + 2), (r.right - 7, r.y + 2))
-            self.text(
-                "출발" if start else "도착" if end else str(i), x, r.y + 20, 17, INK, center=True
-            )
-
-            sy = y + 9
-            if coin and not end:
-                pg.draw.circle(self.canvas, GOLD, (x, sy), 13, 2)
-                for k in range(8):
-                    a = k * math.pi / 4
-                    pg.draw.line(
-                        self.canvas,
-                        GOLD,
-                        (x + int(20 * math.cos(a)), sy + int(20 * math.sin(a))),
-                        (x + int(25 * math.cos(a)), sy + int(25 * math.sin(a))),
-                        2,
-                    )
-            elif not start and not end and kind != "core:normal" and label:
-                self.text(label[:5], x, sy + 2, 14, GOLD, bold=True, center=True)
-            elif not start:
-                pg.draw.polygon(
-                    self.canvas,
-                    "#8e8799",
-                    [(x, sy - 14), (x + 11, sy), (x, sy + 14), (x - 11, sy)],
-                    2,
-                )
-
-            occupants = [j for j, p in enumerate(g.players) if p.pos == i]
-            for k, j in enumerate(occupants):
-                px = x + (2 * (k % 2) - 1) * 13 if len(occupants) > 1 else x
-                py = y + 19 + (k // 2) * 19 if len(occupants) > 2 else y + 18
-                pg.draw.circle(self.canvas, "#171620", (px, py), 11)
-                pg.draw.circle(self.canvas, COLORS[j % 4], (px, py), 9)
-                pid = g.players[j].pid
-                ring = TEAM_COLORS.get(self.teams.get(pid, ""), (237, 228, 211))
-                pg.draw.circle(self.canvas, ring, (px, py), 9, 2 if pid in self.teams else 1)
-
-        self.text("◇ 일반 타일", 68, 620, 18, MUTED)
-        self.text("황금 타일 · 코인 획득", 220, 620, 18, GOLD)
-        if self.zone is not None:
-            z_txt = f"◆ 구역 활성화 ({self.zone[0]}~{self.zone[1]}번" + (
-                " / 반전)" if self.zone[2] else ")"
-            )
-            self.text(z_txt, 450, 620, 18, ZONE_REVERSE if self.zone[2] else ZONE_COLOR)
+            if not viewport.colliderect(r): continue
+            hover = viewport.collidepoint(mouse) and r.collidepoint(mouse)
+            if hover: hovered = i
+            self.box(r, color, GOLD if hover else "#81704e", 2)
+            self.text(str(i), x, r.y+step//5, max(7,step//4), INK, center=True)
+            self.text(label, x, y+step//8, max(7,step//4), INK, center=True, max_width=step-4)
+            occupants = [j for j,p in enumerate(g.players) if p.pos == i]
+            radius = max(1,step//10)
+            for k,j in enumerate(occupants):
+                px = x + (2*k-len(occupants)+1)*radius
+                pg.draw.circle(self.canvas, COLORS[j%4], (px,r.bottom-radius-1), radius)
+        self.canvas.set_clip(None)
+        self.text("금색: 캐시  /  파랑: 이벤트  /  보라: 제단  /  갈색: 사다리", 66, 612, 16, GOLD)
+        self.text("보드 위 휠: 이동 · Shift+휠: 가로 · +/-: 확대/축소 · Home: 현재 말", 66, 635, 15, MUTED)
         return hovered
 
     def draw_tooltip(self, idx: int, mouse: tuple[int, int]) -> None:
-        kind = self.tile_kinds[idx]
+        kind = self.game.board.tiles[idx].kind
         if idx == 0:
             title, desc = "출발 지점 (START)", "모든 플레이어가 여정을 시작하는 칸입니다."
         elif idx == self.game.board.goal:
@@ -379,23 +321,10 @@ class Screen:
         else:
             title, desc = _tile_tooltip(kind)
 
-        extras: list[tuple[str, str | tuple[int, int, int]]] = []
-        if idx in self.paint and self.paint[idx] in TEAM_NAMES:
-            tk = self.paint[idx]
-            extras.append((f"■ 점령 팀: {TEAM_NAMES[tk]}", TEAM_COLORS[tk]))
-        if self.zone is not None and self.zone[0] <= idx <= self.zone[1]:
-            is_rev = self.zone[2]
-            extras.append(
-                (
-                    "◆ 구역 효과 반전 적용 중!" if is_rev else "◆ 특수 구역 지정됨",
-                    ZONE_REVERSE if is_rev else ZONE_COLOR,
-                )
-            )
-
         font = self._font(16)
         box_w = 290
         wrapped = _wrap(font, desc, box_w - 28)
-        box_h = 46 + len(wrapped) * 22 + len(extras) * 22
+        box_h = 46 + len(wrapped) * 22
         tx = min(mouse[0] + 16, W - box_w - 24)
         ty = max(24, mouse[1] - box_h - 12)
 
@@ -405,10 +334,6 @@ class Screen:
         for line in wrapped:
             self.text(line, tx + 14, cy, 16, INK)
             cy += 22
-        for ext_txt, ext_col in extras:
-            self.text(ext_txt, tx + 14, cy, 16, ext_col)
-            cy += 22
-
     def draw(self, mouse: tuple[int, int]) -> None:
         g = self.game
         for y in range(H):
@@ -439,8 +364,7 @@ class Screen:
             )
             pg.draw.circle(self.canvas, COLORS[i % 4], (1101, y + 46), 25, 2)
             self.text(str(i + 1), 1101, y + 46, 25, INK, center=True)
-            team_tag = f" [{TEAM_NAMES[self.teams[p.pid]]}]" if p.pid in self.teams else ""
-            self.text(f"{p.nickname}{team_tag}", 1140, y + 9, 21, INK, max_width=230)
+            self.text(p.nickname, 1140, y + 9, 21, INK, max_width=230)
             self.text(f"{p.coins} CASH", 1140, y + 39, 18, GOLD)
             self.text(
                 f"{p.pos}번 칸  /  {die_name(p.die.id)}", 1140, y + 65, 14, MUTED, max_width=230
@@ -476,7 +400,7 @@ class Screen:
         self.heading("YOUR DESTINY", 340, 702, 22)
         actions = (
             []
-            if self.waiting or self.error or pg.time.get_ticks() < self.roll_until
+            if self.waiting or self.error or pg.time.get_ticks() < max(self.roll_until, self.salomon_until)
             else g.legal_actions(self.net.my_pid)
         )
         self.buttons = []
@@ -581,11 +505,25 @@ class Screen:
                     ):
                         running = False
                     elif event.type == pg.MOUSEWHEEL:
-                        self.offset = max(0, self.offset - event.y)
+                        if pg.Rect(54, 195, 950, 410).collidepoint(logical(pg.mouse.get_pos())):
+                            self.follow = False
+                            if pg.key.get_mods() & pg.KMOD_SHIFT:
+                                self.pan_x -= event.y * 90
+                            else:
+                                self.pan_y -= event.y * 90
+                        else:
+                            self.offset = max(0, self.offset - event.y)
+                    elif event.type == pg.KEYDOWN and event.key in (pg.K_PLUS, pg.K_EQUALS, pg.K_MINUS, pg.K_HOME):
+                        if event.key == pg.K_HOME:
+                            self.follow = True
+                        else:
+                            self.zoom = max(0.4, min(2.5, self.zoom * (0.8 if event.key == pg.K_MINUS else 1.25)))
                     elif (
                         event.type == pg.MOUSEBUTTONDOWN
                         and event.button == 1
                         and not self.waiting
+                        and not self.error
+                        and pg.time.get_ticks() >= self.salomon_until
                         and not self.game.winner
                     ):
                         for rect, action in self.buttons:
