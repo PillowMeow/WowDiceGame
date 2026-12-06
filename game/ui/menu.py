@@ -9,15 +9,14 @@ from typing import Literal
 import pygame as pg
 
 from game.core.registry import BOARDS, DICE, SHOP
+from game.ui.screen import die_name
 
 W, H = 1440, 960
 GOLD, INK, MUTED = "#d6b66b", "#ede4d3", "#b9afbd"
 
-BOARD_LABELS: dict[str, str] = {
-    "basic": "운명의 길 · 기본 보드",
-    "casino": "카지노 보드 (CASH 승부)",
-    "angel_devil": "천사와 악마 보드",
-    "turf_war": "땅따먹기 보드 (2:2)",
+BOARD_LABELS = {
+    "basic": "예시 보드", "wdc_world": "WDC 기본 보드", "wdc_heaven": "천상",
+    "wdc_abyss": "심연", "wdc_sprint": "단판 테스트", "wdc_helix": "나선 보드",
 }
 
 
@@ -27,7 +26,7 @@ class MenuChoice:
     nickname: str
     player_count: int | None = None
     address: str | None = None
-    board: str = "basic"
+    board: str = "wdc_helix"
 
 
 class Menu:
@@ -42,9 +41,10 @@ class Menu:
         self.nickname = "Player 1"
         self.address = ""
         self.count = 2
-        self.board_ids = list(BOARDS.keys()) or ["basic"]
-        self.board_idx = 0
+        self.board_ids = ["wdc_helix"]
+        self.board_idx = self.board_ids.index("wdc_helix")
         self.tab = 0
+        self.die_idx = 0
         self.focus: str | None = None
         self.error = ""
         self.buttons: list[tuple[pg.Rect, object]] = []
@@ -143,7 +143,7 @@ class Menu:
         self.text(label, 350, y - 38, 22, GOLD)
         r = pg.Rect(350, y, 740, 66)
         self.box(r, "#15141e", GOLD if self.focus == name else "#77647f")
-        value = getattr(self, name)
+        value = self.address if name == "address" else self.nickname
         self.text(
             value or ("방장 IP 주소 입력" if name == "address" else "닉네임 입력"),
             370,
@@ -199,11 +199,10 @@ class Menu:
                     )
                 self.text("BOARD", 350, 610, 22, GOLD)
                 cur_bid = self.board_ids[self.board_idx]
-                b_label = BOARD_LABELS.get(cur_bid, cur_bid)
+                b_label = f"{BOARD_LABELS[cur_bid]} ({len(BOARDS[cur_bid]().tiles)}칸)"
                 b_rect = pg.Rect(610, 592, 480, 56)
                 self.box(b_rect, "#282433", GOLD if b_rect.collidepoint(self.mouse) else "#88734f")
-                self.text(f"{b_label} ▸", b_rect.centerx, b_rect.centery, 21, INK, center=True)
-                self.buttons.append((b_rect, "next_board"))
+                self.text(b_label, b_rect.centerx, b_rect.centery, 21, INK, center=True)
             else:
                 self.field("address", "H O S T   I P", 475)
                 self.text("방장에게 받은 IP 주소를 입력하세요.", 350, 575, 22, MUTED)
@@ -221,33 +220,36 @@ class Menu:
 
     def codex(self) -> None:
         lucky = DICE["lucky_d6"]()
-        basic = DICE["basic_d6"]()
         boost = next(e for e in lucky.effects if e.id == "core:boost")
         even = next(e for s in lucky.sides for e in s.effects if e.id == "core:coin_on_even")
         cost, amount = boost.int_param("cost"), boost.int_param("amount")
         price = SHOP["lucky_d6"]
         bonus = even.int_param("amount")
         if self.tab == 1:
-            for i, (die, title) in enumerate(((basic, "기본 주사위"), (lucky, "행운의 주사위"))):
-                x = 70 + i * 660
-                self.box((x, 330, 640, 475))
-                r = pg.Rect(x + 260, 355, 120, 120)
-                self.box(r, "#51446e" if i else "#393747", GOLD)
-                for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (0, 0)):
-                    pg.draw.circle(
-                        self.canvas, "#f0dfb4", (r.centerx + dx * 32, r.centery + dy * 32), 8
-                    )
-                self.text(title, x + 320, 520, 34, GOLD, True, True)
-                self.text(die.id.upper(), x + 320, 562, 20, MUTED, True)
-                self.text("눈금 : " + ", ".join(str(s.value) for s in die.sides), x + 35, 610, 24)
-                self.text("짝수 보너스 · 부스트" if i else "특수 효과 없음", x + 35, 665, 24)
-                self.text(f"구매 가격 : {price} CASH" if i else "기본 지급", x + 35, 745, 25, GOLD)
+            ids = ["basic_d6", *SHOP]
+            die_id = ids[self.die_idx]
+            die = DICE[die_id]()
+            self.box((100, 330, 1240, 475))
+            self.button((130, 350, 150, 55), "이전", "prev_die")
+            self.button((1160, 350, 150, 55), "다음", "next_die")
+            self.text(f"{die_name(die_id)} ({self.die_idx+1}/{len(ids)})", 720, 380, 32, GOLD, True)
+            self.text("눈금: " + ", ".join(str(side.value) for side in die.sides), 145, 445, 25)
+            price_text = f"{SHOP[die_id]} CASH" if die_id in SHOP else "제단 계약" if die_id == "salomon" else "기본 지급"
+            self.text(price_text, 145, 490, 25, GOLD)
+            effects = {e.id: e for e in die.effects + [e for side in die.sides for e in side.effects]}
+            y = 540
+            for e in effects.values():
+                self.text(f"{e.name}: {e.desc}", 145, y, 23)
+                self.text(" / ".join(f"{k}: {v}" for k,v in e.params.items()), 145, y+35, 18, MUTED)
+                y += 75
+            if not effects:
+                self.text("특수 효과 없음", 145, y, 24)
             return
         self.box((100, 330, 1240, 475))
         if self.tab == 0:
             sections = [
-                ("획득", "코인 타일에 도착하면 2 CASH를 획득합니다."),
-                ("주사위 구매", f"행운의 주사위 구매에 {price} CASH를 사용합니다."),
+                ("획득 (시작 3 CASH)", "일반 +1, 행운 +1~5, 보너스 +3, 대박 +5, 축복 +3 또는 +5."),
+                ("주사위 구매", f"행운의 주사위 {price} CASH. 신·악마 주사위 가격은 주사위 도감 참고."),
                 ("효과 사용", f"부스트를 사용할 때 {cost} CASH를 소비합니다."),
             ]
         elif self.tab == 2:
@@ -258,8 +260,8 @@ class Menu:
             ]
         else:
             sections = [
-                ("이동", "주사위를 굴려 나온 눈금만큼 이동합니다."),
-                ("행동", "가능한 효과를 사용하거나 주사위를 구매하고 턴을 종료합니다."),
+                ("이동", "굴림과 효과로 이동합니다. 사다리에 멈추면 목적지로 순간이동합니다."),
+                ("행동", "굴림 후 주사위를 구매하거나 턴을 종료합니다. 구매 횟수 제한 없음."),
                 ("승리", "가장 먼저 도착 지점에 도달한 플레이어가 승리합니다."),
             ]
         for i, (title, desc) in enumerate(sections):
@@ -278,6 +280,8 @@ class Menu:
                 self.count = action[1]
             elif isinstance(action[1], int):
                 self.tab = action[1]
+        elif action in ("prev_die", "next_die"):
+            self.die_idx = (self.die_idx + (1 if action == "next_die" else -1)) % (1 + len(SHOP))
         elif action == "next_board":
             self.board_idx = (self.board_idx + 1) % len(self.board_ids)
         elif action == "exit":
@@ -338,10 +342,16 @@ class Menu:
                                 break
                 elif e.type == pg.TEXTINPUT and self.focus:
                     limit = 20 if self.focus == "nickname" else 64
-                    setattr(self, self.focus, (getattr(self, self.focus) + e.text)[:limit])
+                    if self.focus == "nickname":
+                        self.nickname = (self.nickname + e.text)[:limit]
+                    else:
+                        self.address = (self.address + e.text)[:limit]
                 elif e.type == pg.KEYDOWN and self.focus:
                     if e.key == pg.K_BACKSPACE:
-                        setattr(self, self.focus, getattr(self, self.focus)[:-1])
+                        if self.focus == "nickname":
+                            self.nickname = self.nickname[:-1]
+                        else:
+                            self.address = self.address[:-1]
                     elif e.key == pg.K_RETURN:
                         self.activate("submit")
                     elif e.key == pg.K_TAB and self.page == "join":

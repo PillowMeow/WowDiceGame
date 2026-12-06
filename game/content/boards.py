@@ -207,13 +207,13 @@ def wdc_helix() -> Board:
     return _route(
         waypoints=_HELIX_PATH,
         layout="""
-        . H c l H F c t j c
-        b T c X l c R g c M
-        i c L d c H E c F b
-        C H l c r g c T H c
-        X b M c t l j c d F
-        c H S c R g L H c b
-        E c T l r c J C g M .
+        . H c l H . c b . c
+        b l c . l c . g c .
+        b c l b c H . c . b
+        . H l c l g c l H c
+        . b . c b l . c b .
+        c H g c . g l H c b
+        . c l l l c J . g . .
         """,
         ladder_map={1: 16, 4: 13, 25: 59, 31: 41, 38: 47, 51: 66, 57: 63},
     )
